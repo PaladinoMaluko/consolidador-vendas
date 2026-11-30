@@ -8,6 +8,29 @@ PRODUTOS = {"Caderno": 15.90, "Caneta": 2.50, "Mochila": 89.90, "Estojo": 24.00}
 LOJAS = ["Centro", "Shopping", "Bairro"]
 PASTA = Path("exemplos")
 
+def estragar_nomes(tabela: pd.DataFrame) -> pd.DataFrame:
+    """Simula outra pessoa preenchendo a planilha com outros nomes de coluna"""
+    return tabela.rename(columns={
+        "data": "Data",
+        "loja": "Loja",
+        "produto": "Produto",
+        "quantidade": "Qtd",
+        "preco_unitario": "Preço Unitário",
+    })
+
+def estragar_valores(tabela: pd.DataFrame) -> pd.DataFrame:
+    """Simula preços digitados como texto, com vírgula, e linhas em branco"""
+    tabela = tabela.copy()
+    tabela["preco_unitario"] = tabela["preco_unitario"].map(
+        lambda preco: f"{preco:.2f}".replace(".", ",")
+    )
+    linhas_vazias = pd.DataFrame([{}] * 3)
+    metade = len(tabela) // 2
+    return pd.concat(
+        [tabela.iloc[:metade], linhas_vazias, tabela.iloc[metade:]],
+        ignore_index=True,
+    )
+
 def gerar_mes(ano: int, mes: int, linhas: int) -> pd.DataFrame:
     """Cria uma tabela com vendas aleatórias de um mês"""
     vendas = []
@@ -29,5 +52,9 @@ if __name__ == "__main__":
     PASTA.mkdir(exist_ok=True)
     for mes, nome in [(1, "janeiro"), (2, "fevereiro"), (3, "marco")]:
         tabela = gerar_mes(2026, mes, linhas=30)
+        if nome == "fevereiro":
+            tabela = estragar_nomes(tabela)
+        elif nome == "marco":
+            tabela = estragar_valores(tabela)
         tabela.to_excel(PASTA / f"vendas_{nome}.xlsx", index=False)
         print(f"{nome}: {len(tabela)} linhas")
