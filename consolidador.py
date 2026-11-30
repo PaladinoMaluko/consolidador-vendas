@@ -1,13 +1,39 @@
 """Junta várias planilhas de vendas numa tabela só"""
 from pathlib import Path
+from datetime import datetime
 
 import pandas as pd
+
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 # nomes que a limpeza automática não resolve
 NOMES_PADROES = {
     "qtd":"quantidade",
     "preço_unitário":"preco_unitario"
 }
+
+# Títulos que o leitor do relatório vê
+TITULOS = {
+    "data": "Data",
+    "loja": "Loja",
+    "produto": "Produto",
+    "quantidade": "Quantidade",
+    "preco_unitario": "Preço unitário",
+    "valor_total": "Valor total",
+    "mes": "Mês",
+}
+
+FORMATO_MOEDA = '"R$" #,##0.00'
+
+# Formato de exibição de cada coluna
+FORMATOS = {
+    "Data": "DD/MM/YYYY",
+    "Preço unitário": FORMATO_MOEDA,
+    "Valor total": FORMATO_MOEDA,
+}
+
 
 def ler_planilhas(pasta: Path) -> list[pd.DataFrame]:
     """Lê todas as planilhas .xlsx de uma pasta, em ordem alfabética
@@ -76,12 +102,41 @@ def limpar_dados(tabela: pd.DataFrame) -> pd.DataFrame:
     tabela["quantidade"] = tabela["quantidade"].astype(int) 
     return tabela
 
+def _texto_exibido(valor: object) -> str:
+    # texto "real" que será exibido
+    if isinstance(valor, datetime):
+        texto = valor.strftime('%Y-%m-%d')   
+    else:
+        texto = str(valor)
+    return texto
+
+def _formatar_aba(planilha: Worksheet) -> None:
+    """Destaca o cabeçalho, aplica os formatos de data e moeda e ajusta as larguras"""
+    # O cabeçalho continua visível quando rolar a tabela para baixo
+    planilha.freeze_panes = "A2"
+    
+    for coluna in planilha.iter_cols():
+        cabecalho = coluna[0]
+        cabecalho.font = Font(bold=True, color="FFFFFF")
+        cabecalho.fill = PatternFill(fill_type="solid", start_color="305496")
+
+        formato = FORMATOS.get(cabecalho.value)
+        if formato:
+            for celula in coluna[1:]:
+                celula.number_format = formato
+
+
+        largura = max(len(_texto_exibido(celula.value)) for celula in coluna)
+        letra = get_column_letter(cabecalho.column)
+        planilha.column_dimensions[letra].width = largura + 2
+
 def salvar_relatorio(caminho: Path, abas: dict[str, pd.DataFrame]) -> None:
-    """Grava cada tabela numa aba da mesma planilha, na ordem do dicionário"""
+    """Grava cada tabela numa aba formatada da mesma planilha, na ordem do dicionário"""
     caminho.parent.mkdir(parents=True, exist_ok=True)
-    with pd.ExcelWriter(caminho) as escritor:
+    with pd.ExcelWriter(caminho, engine="openpyxl") as escritor:
         for nome, tabela in abas.items():
-            tabela.to_excel(escritor, sheet_name=nome, index=False)
+            tabela.rename(columns=TITULOS).to_excel(escritor, sheet_name=nome, index=False)
+            _formatar_aba(escritor.sheets[nome])
 
 
 if __name__ == "__main__":
