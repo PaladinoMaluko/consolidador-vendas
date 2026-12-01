@@ -1,6 +1,8 @@
 """Junta várias planilhas de vendas numa tabela só"""
 from pathlib import Path
 from datetime import datetime
+import argparse
+import sys
 
 import pandas as pd
 
@@ -56,16 +58,6 @@ def padronizar_colunas(tabela: pd.DataFrame) -> pd.DataFrame:
     tabela = tabela.rename(columns=NOMES_PADROES)
     return tabela
 
-def _texto_para_numero(valor: str | float) -> float:
-    """Converte '1.234,56' (formato brasileiro) em 1234.56; números passam direto
-
-    Assume que os textos usam vírgula como separador decimal: um texto
-    como '15.90' seria lido como 1590
-    """
-    if isinstance(valor, str):
-        valor = valor.strip().replace(".", "").replace(",", ".")
-    return float(valor) 
-
 def resumir_por(tabela: pd.DataFrame, coluna: str) -> pd.DataFrame:
     """Soma a quantidade e o faturamento para cada valor de uma coluna.
 
@@ -110,6 +102,22 @@ def _texto_exibido(valor: object) -> str:
     else:
         texto = str(valor)
     return texto
+
+def _texto_para_numero(valor: str | float) -> float:
+    """Converte '1.234,56' (formato brasileiro) em 1234.56; números passam direto
+
+    Assume que os textos usam vírgula como separador decimal: um texto
+    como '15.90' seria lido como 1590
+    
+    Levanta ValueError se o valor não puder ser lido como número.
+    """
+    original = valor
+    if isinstance(valor, str):
+        valor = valor.strip().replace(".", "").replace(",", ".")
+    try:
+        return float(valor)
+    except ValueError as erro:
+        raise ValueError(f"Preço inválido nas planilhas: {original!r}") from erro
 
 def _formatar_aba(planilha: Worksheet) -> None:
     """Destaca o cabeçalho, aplica os formatos de data e moeda e ajusta as larguras"""
@@ -162,8 +170,12 @@ def _procurar_coluna(planilha: Worksheet, nome: str) -> int:
             return i
     raise ValueError(f"Coluna {nome!r} não encontrada")
 
-def salvar_relatorio(caminho: Path, abas: dict[str, pd.DataFrame], com_grafico: tuple[str, ...]=()) -> None:
-    """Grava cada tabela numa aba formatada da mesma planilha, na ordem do dicionário"""
+def salvar_relatorio(caminho: Path, abas: dict[str, pd.DataFrame], 
+                     com_grafico: tuple[str, ...]=()) -> None:
+    """Grava cada tabela numa aba formatada da mesma planilha, na ordem do dicionário
+    
+    O argumento 'com_grafico' permite passar o nome das abas que apresentarão gráfico
+    """
     caminho.parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(caminho, engine="openpyxl") as escritor:
         for nome, tabela in abas.items():
@@ -175,19 +187,56 @@ def salvar_relatorio(caminho: Path, abas: dict[str, pd.DataFrame], com_grafico: 
                 coluna = _procurar_coluna(planilha, TITULOS["valor_total"])
                 _adicionar_grafico(planilha, coluna, f"Faturamento {nome.lower()}")
 
-if __name__ == "__main__":
-    tabelas = ler_planilhas(Path("exemplos"))
+def gerar_relatorio(entrada: Path, saida: Path,) -> float:
+    """Consolida as planilhas da pasta de entrada e grava o relatório.
+
+    Devolve o faturamento total.
+    """
+    if saida.suffix.lower() != ".xlsx":
+        raise ValueError(
+            f"O relatório precisa ter a extensão .xlsx; recebido: {saida.name}"
+        )
+
+    tabelas = ler_planilhas(entrada)
     tabelas_normalizadas = [padronizar_colunas(tabela) for tabela in tabelas]
     juntas = pd.concat(tabelas_normalizadas, ignore_index=True)
     juntas = limpar_dados(juntas)
     juntas = adicionar_valor_total(juntas)
     juntas = adicionar_mes(juntas)
-    print(f"Faturamento total:{round(juntas['valor_total'].sum(), 2)}")
-    salvar_relatorio(Path("saidas/relatorio.xlsx"), {
+
+    salvar_relatorio(saida, {
         "Dados": juntas,
         "Por mês": resumir_por(juntas, "mes").sort_values(by="mes"), 
         "Por loja": resumir_por(juntas, "loja"),
         "Por produto": resumir_por(juntas, "produto"),
-    }, com_grafico=("Por mês", "Por loja"))
-    print("Relatório salvo em saidas/relatorio.xlsx")
+    }, com_grafico=("Por mês", "Por produto", "Por loja"))
+    return round(juntas['valor_total'].sum(), 2)
+
+def criar_parser() -> argparse.ArgumentParser:
+    """Define os argumentos aceitos pelo comando"""
+    parser = argparse.ArgumentParser(
+        prog="consolidador",
+        description="Consolida as planilhas passadas pela entrada e gera um relatório"
+    )
+    parser.add_argument("--entrada", required=True, type=Path, 
+                        help="caminho da(s) planilha(s)")
+    parser.add_argument("--saida", default="./saidas/relatorio.xlsx", type=Path, 
+                        help="caminho final de onde ficará o relatório")
+    return parser
+
+def main() -> int:
+    """Roda o comando e devolve o codigo de saida (0 = sucesso)"""
+    args = criar_parser().parse_args()
+    try:
+        faturamento = gerar_relatorio(args.entrada, args.saida)
+        print(f"Faturamento total: R${faturamento:.2f}")
+        print(f"Relatório salvo em: {args.saida}")
+
+    except (FileNotFoundError, ValueError) as erro:
+        print(f"Erro: {erro}", file=sys.stderr)
+        return 1
     
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
