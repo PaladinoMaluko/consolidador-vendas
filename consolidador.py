@@ -7,6 +7,7 @@ import pandas as pd
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
+from openpyxl.chart import BarChart, Reference
 
 # nomes que a limpeza automática não resolve
 NOMES_PADROES = {
@@ -103,7 +104,7 @@ def limpar_dados(tabela: pd.DataFrame) -> pd.DataFrame:
     return tabela
 
 def _texto_exibido(valor: object) -> str:
-    # texto "real" que será exibido
+    """Texto "real" que será exibido"""
     if isinstance(valor, datetime):
         texto = valor.strftime('%Y-%m-%d')   
     else:
@@ -130,14 +131,49 @@ def _formatar_aba(planilha: Worksheet) -> None:
         letra = get_column_letter(cabecalho.column)
         planilha.column_dimensions[letra].width = largura + 2
 
-def salvar_relatorio(caminho: Path, abas: dict[str, pd.DataFrame]) -> None:
+def _adicionar_grafico(planilha: Worksheet, coluna_valores: int, titulo: str) -> None:
+    """Cria um gráfico de barras ao lado da tabela.
+
+    As categorias (o eixo X) vêm da primeira coluna, e os valores, da coluna indicada.
+    """
+    ultima_linha = planilha.max_row
+
+    grafico = BarChart()
+    grafico.title = titulo
+    grafico.y_axis.title = "Faturamento"
+    grafico.y_axis.number_format = FORMATO_MOEDA
+    grafico.legend = None
+    # Nas versões recentes do openpyxl, alguns programas escondem os eixos
+    # se isso não for dito explicitamente
+    grafico.x_axis.delete = False
+    grafico.y_axis.delete = False
+
+    valores = Reference(planilha, min_col=coluna_valores, min_row=1, max_row=ultima_linha)
+    categorias = Reference(planilha, min_col=1, min_row=2, max_row=ultima_linha)
+    grafico.add_data(valores, titles_from_data=True)
+    grafico.set_categories(categorias)
+
+    planilha.add_chart(grafico, "E2")
+
+def _procurar_coluna(planilha: Worksheet, nome: str) -> int:
+    """Procura pelo nome e devolve o indice da coluna"""
+    for i, nome_coluna in enumerate(planilha[1], start=1):
+        if nome_coluna.value == nome:
+            return i
+    raise ValueError(f"Coluna {nome!r} não encontrada")
+
+def salvar_relatorio(caminho: Path, abas: dict[str, pd.DataFrame], com_grafico: tuple[str, ...]=()) -> None:
     """Grava cada tabela numa aba formatada da mesma planilha, na ordem do dicionário"""
     caminho.parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(caminho, engine="openpyxl") as escritor:
         for nome, tabela in abas.items():
             tabela.rename(columns=TITULOS).to_excel(escritor, sheet_name=nome, index=False)
-            _formatar_aba(escritor.sheets[nome])
+            planilha = escritor.sheets[nome]
+            _formatar_aba(planilha)
 
+            if nome in com_grafico:
+                coluna = _procurar_coluna(planilha, TITULOS["valor_total"])
+                _adicionar_grafico(planilha, coluna, f"Faturamento {nome.lower()}")
 
 if __name__ == "__main__":
     tabelas = ler_planilhas(Path("exemplos"))
@@ -152,6 +188,6 @@ if __name__ == "__main__":
         "Por mês": resumir_por(juntas, "mes").sort_values(by="mes"), 
         "Por loja": resumir_por(juntas, "loja"),
         "Por produto": resumir_por(juntas, "produto"),
-    })
+    }, com_grafico=("Por mês", "Por loja"))
     print("Relatório salvo em saidas/relatorio.xlsx")
     
